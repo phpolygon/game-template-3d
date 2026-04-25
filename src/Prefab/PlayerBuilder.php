@@ -4,23 +4,36 @@ declare(strict_types=1);
 
 namespace App\Prefab;
 
+use App\Component\FollowsBone;
 use App\Component\PlayerBody;
+use App\Component\Skeleton;
+use App\Component\SkinnedMeshRenderer;
+use App\Geometry\HumanoidSkinnedMesh;
 use PHPolygon\Component\MeshRenderer;
 use PHPolygon\Component\Transform3D;
+use PHPolygon\Geometry\BoxMesh;
+use PHPolygon\Geometry\MeshData;
+use PHPolygon\Geometry\MeshRegistry;
 use PHPolygon\Math\Vec3;
 use PHPolygon\Scene\SceneBuilder;
 
 /**
- * Builds a stylised low-poly humanoid body for the Player entity.
+ * Builds the player's skinned humanoid body as a single ECS entity.
  *
- * All coordinates are expressed in the player's local frame (Y up) with the
- * origin at the capsule centre — the Player's Transform3D.position. The
- * capsule runs from y = -halfHeight (feet) to y = +halfHeight (crown).
- * PlayerBodySystem places and rotates each part relative to the player each
- * frame.
+ * Topology:
+ *   - The Player entity (camera, controller) stays as before.
+ *   - One PlayerBody entity carries Transform3D, {@see Skeleton},
+ *     {@see SkinnedMeshRenderer} and a regular MeshRenderer.
+ *     {@see \App\System\PlayerBodySystem} keeps Transform3D.position synced
+ *     with the Player and writes bone matrices into the Skeleton each frame.
+ *     {@see \App\System\SkinningSystem} reads those matrices, deforms the
+ *     bind-pose mesh from {@see \App\Geometry\HumanoidSkinnedMesh} and
+ *     re-registers it under $outputMeshId so the standard 3D renderer picks it
+ *     up.
  *
- * Proportions assume a 1.8 m tall character. If the capsule height changes,
- * pass a matching value so the limbs land on the feet plane.
+ * The entity Transform3D carries identity rotation — the body's facing comes
+ * from the root bone in the skeleton, which keeps the camera pitch off the
+ * body while the head bone alone follows the camera.
  */
 class PlayerBuilder
 {
@@ -35,172 +48,66 @@ class PlayerBuilder
 
     public function build(SceneBuilder $builder): void
     {
-        $halfH = $this->height * 0.5;
+        $proportions = PlayerProportions::for($this->height);
 
-        // Key Y offsets (relative to capsule centre):
-        //   foot plane      = -halfH       (feet bottom)
-        //   hip pivot       = -halfH + 0.88 (roughly 0 for 1.8 m capsule)
-        //   shoulder pivot  = hip + 0.5
-        //   neck pivot      = shoulder + 0.18
-        $hipY       = -$halfH + 0.88;
-        $shoulderY  = $hipY + 0.50;
-        $neckY      = $shoulderY + 0.18;
-        $legLen     = $hipY - (-$halfH + 0.08); // pivot → ankle top
-        $armLen     = 0.60;
+        $generated = HumanoidSkinnedMesh::generate($proportions);
+        /** @var \App\Geometry\SkinnedMeshAsset $asset */
+        $asset = $generated['asset'];
+        /** @var array<int, \PHPolygon\Math\Mat4> $bindMatrices */
+        $bindMatrices = $generated['bindMatrices'];
+        /** @var string[] $boneNames */
+        $boneNames = $generated['boneNames'];
 
-        // --- TORSO (shirt) ---
-        $builder->entity('PlayerBody_Torso')
+        // Seed the renderer with the bind-pose mesh so the body shows even
+        // before SkinningSystem has run for the first time.
+        $outputMeshId = 'player_body_skinned';
+        MeshRegistry::register($outputMeshId, new MeshData(
+            vertices: $asset->bindVertices,
+            normals:  $asset->bindNormals,
+            uvs:      $asset->uvs,
+            indices:  $asset->indices,
+        ));
+
+        $skeleton = new Skeleton($bindMatrices, $boneNames);
+
+        $builder->entity('PlayerBody')
             ->with(new Transform3D(
-                position: Vec3::zero(),
-                scale: new Vec3(0.20, 0.24, 0.12),
+                position: Vec3::zero(),  // synced to Player by PlayerBodySystem
             ))
-            ->with(new MeshRenderer(meshId: 'box', materialId: 'player_shirt'))
-            ->with(new PlayerBody(
-                part: PlayerBody::PART_TORSO,
-                pivotOffset: new Vec3(0.0, $shoulderY - 0.24, 0.0),
-                restCenter: Vec3::zero(),
-            ));
-
-        // --- HIP (pants block between torso and legs) ---
-        $builder->entity('PlayerBody_Hip')
-            ->with(new Transform3D(
-                position: Vec3::zero(),
-                scale: new Vec3(0.18, 0.10, 0.11),
+            ->with($skeleton)
+            ->with(new SkinnedMeshRenderer(
+                asset: $asset,
+                outputMeshId: $outputMeshId,
+                active: true,
             ))
-            ->with(new MeshRenderer(meshId: 'box', materialId: 'player_pants'))
-            ->with(new PlayerBody(
-                part: PlayerBody::PART_HIP,
-                pivotOffset: new Vec3(0.0, $hipY + 0.08, 0.0),
-                restCenter: Vec3::zero(),
-            ));
-
-        // --- NECK --- (hidden in first person — sits right under the camera)
-        $builder->entity('PlayerBody_Neck')
-            ->with(new Transform3D(
-                position: Vec3::zero(),
-                scale: new Vec3(0.05, 0.04, 0.05),
+            ->with(new MeshRenderer(
+                meshId: $outputMeshId,
+                materialId: 'player_skin',
             ))
-            ->with(new MeshRenderer(meshId: 'box', materialId: 'player_skin'))
-            ->with(new PlayerBody(
-                part: PlayerBody::PART_HEAD,
-                pivotOffset: new Vec3(0.0, $shoulderY + 0.09, 0.0),
-                restCenter: Vec3::zero(),
-                hideInFirstPerson: true,
-            ));
+            ->with(new PlayerBody(playerEntityName: 'Player'));
 
-        // --- HEAD ---
-        // Local Z convention: the player faces -Z in local space (matches
-        // FirstPersonCamera forward). Negative Z = forward / face side.
-        $builder->entity('PlayerBody_Head')
-            ->with(new Transform3D(
-                position: Vec3::zero(),
-                scale: new Vec3(0.12, 0.12, 0.12),
-            ))
-            ->with(new MeshRenderer(meshId: 'box', materialId: 'player_skin'))
-            ->with(new PlayerBody(
-                part: PlayerBody::PART_HEAD,
-                pivotOffset: new Vec3(0.0, $neckY, 0.0),
-                restCenter: new Vec3(0.0, 0.12, -0.03),
-                followsPitch: true,
-                hideInFirstPerson: true,
-            ));
-
-        // --- HAIR (cap on top of head) ---
-        $builder->entity('PlayerBody_Hair')
-            ->with(new Transform3D(
-                position: Vec3::zero(),
-                scale: new Vec3(0.13, 0.04, 0.13),
-            ))
-            ->with(new MeshRenderer(meshId: 'box', materialId: 'player_hair'))
-            ->with(new PlayerBody(
-                part: PlayerBody::PART_HAIR,
-                pivotOffset: new Vec3(0.0, $neckY, 0.0),
-                restCenter: new Vec3(0.0, 0.24, -0.03),
-                followsPitch: true,
-                hideInFirstPerson: true,
-            ));
-
-        // --- EYES (small dark rectangles on the front of the head, -Z side) ---
-        foreach ([['L', -0.04], ['R', 0.04]] as [$side, $dx]) {
-            $builder->entity("PlayerBody_Eye_{$side}")
-                ->with(new Transform3D(
-                    position: Vec3::zero(),
-                    scale: new Vec3(0.018, 0.012, 0.005),
-                ))
-                ->with(new MeshRenderer(meshId: 'box', materialId: 'player_eye'))
-                ->with(new PlayerBody(
-                    part: PlayerBody::PART_HAIR,
-                    pivotOffset: new Vec3(0.0, $neckY, 0.0),
-                    restCenter: new Vec3($dx, 0.12, -0.155),
-                    followsPitch: true,
+        // ---- EYES — separate entities so they can carry their own dark
+        // material. They follow the head bone via FollowsBone and disappear
+        // in FPS view (otherwise they'd float in front of the camera).
+        if (!MeshRegistry::has('player_eye_mesh')) {
+            // Small flat-ish box; the eye material is dark so the rectangle
+            // reads as a pupil dot at typical TPS distance.
+            MeshRegistry::register('player_eye_mesh', BoxMesh::generate(0.024, 0.018, 0.010));
+        }
+        // localOffset is in the head bone's bind frame. Bind position of the
+        // head bone is at (0, neckY, 0); the face plane sits around y=+0.06,
+        // z=-0.115 in that frame.
+        $eyeY = 0.06;
+        $eyeZ = -0.118;
+        $eyeOffsetX = 0.045;
+        foreach ([['L', -$eyeOffsetX], ['R', +$eyeOffsetX]] as [$side, $dx]) {
+            $builder->entity("PlayerEye_{$side}")
+                ->with(new Transform3D())
+                ->with(new MeshRenderer(meshId: 'player_eye_mesh', materialId: 'player_eye'))
+                ->with(new FollowsBone(
+                    boneName: HumanoidSkinnedMesh::B_HEAD,
+                    localOffset: new Vec3($dx, $eyeY, $eyeZ),
                     hideInFirstPerson: true,
-                ));
-        }
-
-        // --- ARMS ---
-        foreach ([['L', -0.23, PlayerBody::PART_ARM_LEFT, +1], ['R', 0.23, PlayerBody::PART_ARM_RIGHT, -1]] as [$side, $dx, $part, $sign]) {
-            // Upper+lower arm as one segment.
-            $builder->entity("PlayerBody_Arm_{$side}")
-                ->with(new Transform3D(
-                    position: Vec3::zero(),
-                    scale: new Vec3(0.06, $armLen * 0.5, 0.06),
-                ))
-                ->with(new MeshRenderer(meshId: 'box', materialId: 'player_shirt'))
-                ->with(new PlayerBody(
-                    part: $part,
-                    pivotOffset: new Vec3($dx, $shoulderY, 0.0),
-                    restCenter: new Vec3(0.0, -$armLen * 0.5, 0.0),
-                    swingAmp: 0.6,
-                    swingSign: $sign,
-                ));
-
-            // Hand at the end of the arm.
-            $handPart = $side === 'L' ? PlayerBody::PART_HAND_LEFT : PlayerBody::PART_HAND_RIGHT;
-            $builder->entity("PlayerBody_Hand_{$side}")
-                ->with(new Transform3D(
-                    position: Vec3::zero(),
-                    scale: new Vec3(0.055, 0.05, 0.07),
-                ))
-                ->with(new MeshRenderer(meshId: 'box', materialId: 'player_skin'))
-                ->with(new PlayerBody(
-                    part: $handPart,
-                    pivotOffset: new Vec3($dx, $shoulderY, 0.0),
-                    restCenter: new Vec3(0.0, -$armLen - 0.05, 0.0),
-                    swingAmp: 0.6,
-                    swingSign: $sign,
-                ));
-        }
-
-        // --- LEGS ---
-        foreach ([['L', -0.085, PlayerBody::PART_LEG_LEFT, -1], ['R', 0.085, PlayerBody::PART_LEG_RIGHT, +1]] as [$side, $dx, $part, $sign]) {
-            $builder->entity("PlayerBody_Leg_{$side}")
-                ->with(new Transform3D(
-                    position: Vec3::zero(),
-                    scale: new Vec3(0.07, $legLen * 0.5, 0.07),
-                ))
-                ->with(new MeshRenderer(meshId: 'box', materialId: 'player_pants'))
-                ->with(new PlayerBody(
-                    part: $part,
-                    pivotOffset: new Vec3($dx, $hipY, 0.0),
-                    restCenter: new Vec3(0.0, -$legLen * 0.5, 0.0),
-                    swingAmp: 0.5,
-                    swingSign: $sign,
-                ));
-
-            $footPart = $side === 'L' ? PlayerBody::PART_FOOT_LEFT : PlayerBody::PART_FOOT_RIGHT;
-            $builder->entity("PlayerBody_Foot_{$side}")
-                ->with(new Transform3D(
-                    position: Vec3::zero(),
-                    scale: new Vec3(0.075, 0.04, 0.12),
-                ))
-                ->with(new MeshRenderer(meshId: 'box', materialId: 'player_shoe'))
-                ->with(new PlayerBody(
-                    part: $footPart,
-                    pivotOffset: new Vec3($dx, $hipY, 0.0),
-                    // Toe points forward (−Z) so the foot extends past the shin toward the face.
-                    restCenter: new Vec3(0.0, -$legLen - 0.01, -0.06),
-                    swingAmp: 0.5,
-                    swingSign: $sign,
                 ));
         }
     }

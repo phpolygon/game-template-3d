@@ -17,9 +17,41 @@ class FirstPersonCamera extends AbstractComponent
     #[Property]
     public float $moveSpeed = 5.0;
 
+    /** Camera yaw — drives the view direction. In FPS this also equals the body facing. */
     #[Property]
     public float $yaw = 0.0;
 
     #[Property]
     public float $pitch = 0.0;
+
+    /**
+     * Body facing yaw, separate from the camera yaw so the third-person camera
+     * can orbit freely while the body turns toward the walk direction. In FPS
+     * mode this is kept in sync with $yaw.
+     */
+    #[Property]
+    public float $bodyYaw = 0.0;
+
+    /** How fast the body yaw chases its target (rad/s) in TPS. */
+    #[Property]
+    public float $bodyTurnRate = 10.0;
+
+    /** Active view mode — toggled with V at runtime. */
+    #[Property]
+    public CameraMode $mode = CameraMode::Fps;
+
+    /** Distance from the player when in {@see CameraMode::Tps}. Adjusted by scroll wheel. */
+    #[Property]
+    public float $tpsDistance = 3.5;
+
+    /** Vertical look-at offset above the player root. Matches FPS eye height so the camera tracks the head. */
+    #[Property]
+    public float $tpsHeight = 0.78;
+
+    /** Inclusive bounds for tpsDistance. */
+    #[Property]
+    public float $tpsMinDistance = 1.6;
+
+    #[Property]
+    public float $tpsMaxDistance = 8.0;
 }

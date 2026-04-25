@@ -156,6 +156,11 @@ class Game
 
             $engine->world->addSystem(new FirstPersonCameraSystem($engine->input, $engine->window));
             $engine->world->addSystem(new PlayerBodySystem());
+            // Skinning + bone-followers run after PlayerBodySystem so the
+            // latest bone transforms feed into the deformed mesh and into
+            // any accessory entities (eyes, etc.) this frame.
+            $engine->world->addSystem(new \App\System\SkinningSystem());
+            $engine->world->addSystem(new \App\System\FollowsBoneSystem());
             $engine->world->addSystem(new WindSystem());
             $engine->world->addSystem(new PalmSwaySystem());
             $engine->world->addSystem(new CoconutSystem());
@@ -171,7 +176,7 @@ class Game
             $engine->world->addSystem(new RigidBody3DSystem());
             $fbW = $engine->window->getFramebufferWidth() ?: $w;
             $fbH = $engine->window->getFramebufferHeight() ?: $h;
-            $engine->world->addSystem(new Camera3DSystem($commandList, $fbW, $fbH));
+            $engine->world->addSystem(new Camera3DSystem($commandList, $fbW, $fbH, $engine->window));
             $engine->world->addSystem(new InstancedTerrainSystem($commandList));
             $engine->world->addSystem(new Renderer3DSystem(
                 $engine->renderer3D,

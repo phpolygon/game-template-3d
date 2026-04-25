@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\System;
 
+use App\Component\CameraMode;
 use App\Component\FirstPersonCamera;
+use PHPolygon\Component\Camera3DComponent;
 use PHPolygon\Component\CharacterController3D;
 use PHPolygon\Component\HingeJoint;
 use PHPolygon\Component\Transform3D;
@@ -82,9 +84,47 @@ class FirstPersonCameraSystem extends AbstractSystem
                 $camera->pitch = max(-M_PI / 2 * 0.95, min(M_PI / 2 * 0.95, $camera->pitch));
             }
 
+            // V toggles between first- and third-person view.
+            if ($this->input->isKeyPressed(VIO_KEY_V)) {
+                $camera->mode = $camera->mode === CameraMode::Fps
+                    ? CameraMode::Tps
+                    : CameraMode::Fps;
+            }
+
+            // Mouse wheel zooms the third-person camera in/out.
+            if ($camera->mode === CameraMode::Tps) {
+                $scroll = $this->input->getScrollY();
+                if ($scroll !== 0.0) {
+                    $camera->tpsDistance = max(
+                        $camera->tpsMinDistance,
+                        min($camera->tpsMaxDistance, $camera->tpsDistance - $scroll * 0.4),
+                    );
+                }
+            }
+
             // Build rotation from yaw/pitch
             $rotation = Quaternion::fromEuler($camera->pitch, $camera->yaw, 0.0);
             $transform->rotation = $rotation;
+
+            // Drive Camera3DComponent.eyeOffset so the actual camera position
+            // matches the active mode. eyeOffset is added in world space, so
+            // FPS = (0, eyeHeight, 0) and TPS pulls back along -forward.
+            $cam3d = $world->tryGetComponent($entity->id, Camera3DComponent::class);
+            if ($cam3d !== null) {
+                if ($camera->mode === CameraMode::Fps) {
+                    $cam3d->eyeOffset = new Vec3(0.0, $camera->tpsHeight, 0.0);
+                } else {
+                    $fwd = $rotation->rotateVec3(new Vec3(0.0, 0.0, -1.0));
+                    // Pitching up pulls the camera below the player; clamp the
+                    // vertical so it can't dive much below the feet plane.
+                    $eyeY = max(-0.5, $camera->tpsHeight - $fwd->y * $camera->tpsDistance);
+                    $cam3d->eyeOffset = new Vec3(
+                        -$fwd->x * $camera->tpsDistance,
+                        $eyeY,
+                        -$fwd->z * $camera->tpsDistance,
+                    );
+                }
+            }
 
             // WASD movement relative to camera direction
             $forward = $rotation->rotateVec3(new Vec3(0.0, 0.0, -1.0));
@@ -144,6 +184,26 @@ class FirstPersonCameraSystem extends AbstractSystem
                     $move->z / $moveLen * $speed,
                 );
                 $transform->position = $transform->position->add($move);
+            }
+
+            // Body yaw — in FPS the body always matches the camera; in TPS the
+            // body turns toward the movement direction at a finite rate so the
+            // camera can orbit freely while the character runs in any direction.
+            // When standing still in TPS, the body keeps its last facing.
+            if ($camera->mode === CameraMode::Fps) {
+                $camera->bodyYaw = $camera->yaw;
+            } elseif ($moveLen > 0.001) {
+                // forward(yaw) = (-sin(yaw), 0, -cos(yaw)), so to face $move:
+                $targetYaw = atan2(-$move->x, -$move->z);
+                $diff = $targetYaw - $camera->bodyYaw;
+                while ($diff >  M_PI) { $diff -= 2.0 * M_PI; }
+                while ($diff < -M_PI) { $diff += 2.0 * M_PI; }
+                $maxStep = $camera->bodyTurnRate * $dt;
+                if (abs($diff) <= $maxStep) {
+                    $camera->bodyYaw = $targetYaw;
+                } else {
+                    $camera->bodyYaw += $diff > 0 ? $maxStep : -$maxStep;
+                }
             }
 
             $controller = $world->tryGetComponent($entity->id, CharacterController3D::class);
