@@ -54,4 +54,14 @@ class FirstPersonCamera extends AbstractComponent
 
     #[Property]
     public float $tpsMaxDistance = 8.0;
+
+    /**
+     * Global multiplier applied to every body-animation contribution in
+     * {@see \App\System\PlayerBodySystem}: walk swing, idle breathing, the
+     * jump phases and the body Y bob/dip all scale by this. 1.0 = authored
+     * pose, 0.0 = mannequin, 1.5+ = caricatured. Adjust live to find the
+     * right energy for the camera distance, or expose as a slider.
+     */
+    #[Property]
+    public float $animationIntensity = 1.0;
 }
