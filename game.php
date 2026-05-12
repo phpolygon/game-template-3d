@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+// 3D engine with VIO renderer, multiple TTF fonts (Inter + CJK Noto) and
+// the procedural mesh registry needs more than the PHP default of 128M.
+ini_set('memory_limit', '512M');
+
 // Ensure Vulkan/MoltenVK is discoverable on macOS.
 // DYLD_LIBRARY_PATH must be set BEFORE process start (putenv doesn't work for dyld).
 if (PHP_OS_FAMILY === 'Darwin' && !getenv('DYLD_LIBRARY_PATH')) {

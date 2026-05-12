@@ -4,30 +4,33 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e479e3e4abd8c64254083aba7fb2e838",
+    "content-hash": "4c7d5b256566167f5fa325a570b832b6",
     "packages": [
         {
             "name": "phpolygon/phpolygon",
-            "version": "v0.12.2",
+            "version": "v0.14.1",
             "dist": {
                 "type": "path",
-                "url": "D:/PhpstormProjects/phpolygon/phpolygon",
-                "reference": "a30e0ee86d1640b3d6c01c1dfd81d2b876aa99c8"
+                "url": "D:/PhpstormProjects/phpolygon",
+                "reference": "e6e73cc03e6728a1a09345ec8e52fec998c20e8b"
             },
             "require": {
                 "ext-vio": "*",
                 "php": ">=8.2"
             },
             "require-dev": {
+                "phpbench/phpbench": "^1.3",
                 "phpstan/phpstan": "^2.0",
                 "phpunit/phpunit": "^11.0"
             },
             "suggest": {
+                "ext-excimer": "Dev-only sampling profiler for CI regression checks - install via scripts/install-profilers.sh",
                 "ext-ffi": "Alternative GPU binding mechanism (not used for frame-critical calls)",
                 "ext-gd": "Required for visual regression testing (GdRenderer2D) and logo/image generation",
                 "ext-glfw": "OpenGL backend (legacy) - required when using Renderer2D/OpenGLRenderer3D/Window/Input",
                 "ext-metal": "Metal 3D backend, macOS only (renderBackend3D: 'metal') - install via PIE: pie install hmennen90/php-metal-gpu:@dev",
                 "ext-parallel": "Required for multithreading support (ZTS build)",
+                "ext-spx": "Dev-only deep-dive profiler with flamegraph UI - install via scripts/install-profilers.sh",
                 "ext-vulkan": "Vulkan 3D backend (renderBackend3D: 'vulkan') - install via PIE: pie install hmennen90/php-vulkan"
             },
             "bin": [
